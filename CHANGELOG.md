@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-15
+
+### Changed
+
+- DSH `^0.3.0-rc.2` compatibility (engine requirement updated; package name `dsh-autoshift`).
+- Subagent route policy is read live from `ctx.subagentModelSelection.allowedRoutes()`, with the legacy session-event path kept as fallback.
+- Media-generation models (image/video/audio/embedding) are excluded from default auto-discovery; explicit `routes`/`preferences` and `includeMediaModels: true` opt in.
+- Added `modelTiers` config to override name-pattern tier/economics by exact model id.
+
 ## [0.1.0] - 2026-11-15
 
 ### Added

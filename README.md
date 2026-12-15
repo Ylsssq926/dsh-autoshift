@@ -3,7 +3,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/Ylsssq926/dsh-autoshift/actions/workflows/ci.yml/badge.svg)](https://github.com/Ylsssq926/dsh-autoshift/actions/workflows/ci.yml)
 [![Node ≥ 22](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)](package.json)
-[![DSH 0.2.2-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.1-6d5ce7.svg)](https://github.com/Ylsssq926/dsh-autoshift)
+[![DSH 0.3.0-rc.2](https://img.shields.io/badge/DSH-0.3.0--rc.2-6d5ce7.svg)](https://github.com/Ylsssq926/dsh-autoshift)
 [![i18n: 8 languages](https://img.shields.io/badge/i18n-8%20languages-2db7a3.svg)](README.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-6d5ce7.svg)](CONTRIBUTING.md)
 
@@ -84,7 +84,7 @@ mode: economy
 - **旗舰档**：`pro / opus / ultra / max`，以及 `r1 / o3 / reasoner / thinking` 这类推理模型；
 - **工程偏好**：`coder / code / dev`，deepseek / claude 家族；**创意偏好**：gemini 家族。
 
-`pro-flash` 这种旗舰家的便宜变体仍按经济档算。转发永远用目录里的原始 ID。想精调成本或角色，`preferences` / `routes` 里写 `economics` 覆盖即可。
+`pro-flash` 这种旗舰家的便宜变体仍按经济档算。转发永远用目录里的原始 ID。新名字认不出来时，用 `modelTiers` 按精确模型 ID 指定档位或成本/延迟；`preferences` / `routes` 里写 `economics` 也能覆盖。
 
 ## 会话钉住，重启不漂移
 
@@ -92,11 +92,11 @@ mode: economy
 
 ## 路由小票
 
-每轮回复末尾一行小字：`Auto · 模型 · 档位 · 角色`，切过备选会标 `备选×N`。用的是会话里已有的路线记录，不加任何请求；非 Auto 回合不显示。
+每轮回复末尾一行小字：`Auto · 模型 · 档位 · 角色`，切过备选会标 `备选×N`。用的是会话里已有的路线记录，不加任何请求；非 Auto 回合不显示。自动发现会默认排除图像、视频、音频等输出模型，避免把生图模型选来跑文本对话。
 
 ## 子代分工（可选）
 
-DSH 原生 subagent 启用模型选择且会话已写入子代策略时，Auto 为**未指定模型**的子任务做一次本地角色匹配和短交接。你显式指定的子代模型永远优先；子代的启动、取消、权限、回收仍由 DSH 原生负责。
+DSH 原生 subagent 启用模型选择（`subagentModelSelection.allowedRoutes()` 实时读取，兼容新版本不再写入会话策略事件的行为）时，Auto 为**未指定模型**的子任务做一次本地角色匹配和短交接。你显式指定的子代模型永远优先；子代的启动、取消、权限、回收仍由 DSH 原生负责。
 
 ## 权限与数据
 
@@ -124,6 +124,17 @@ scope:
   excludeModels: [some-model]
 ```
 
+### 档位与媒体模型
+
+```yaml
+modelTiers:
+  gpt-6-astra: quality        # 或 economy / standard
+  some-relay-model: { relativeCost: 0.8, latency: 0.9 }
+includeMediaModels: false      # true 时把图像/视频模型也放回自动发现池
+```
+
+`modelTiers` 按精确模型 ID 覆盖名字启发式，未列出的模型继续使用启发式；`includeMediaModels` 默认 `false`，显式 `routes`/`preferences` 仍可单独启用媒体模型。
+
 ### 高级画像
 
 完整 `routes` 覆盖自动发现，适合团队固定流程或个人长期调校：`roles`、`tools`、`behavior`、`dimensions`、`economics`、`contextWindow`、`maxOutputTokens`、`routeRevision`。用 DSH 实际的 provider/model ID，配置不写 API key。
@@ -136,7 +147,7 @@ scope:
 
 ## 兼容性
 
-DSH `0.2.2-rc.1` · Node.js 22+。
+DSH `0.3.0-rc.2` · Node.js 22+。
 
 ## 架构
 

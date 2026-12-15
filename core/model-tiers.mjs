@@ -41,3 +41,19 @@ export function modelTier(model) {
 export function tierEconomics(model) {
   return { ...TIER_ECONOMICS[modelTier(model).tier] };
 }
+
+// DSH's LlmModelInfo exposes input modalities only; output-media models are
+// excluded from the text Auto pool by name, never by hiding unknown models.
+// Explicit routes, preferences and includeMediaModels still opt in.
+const MEDIA_TOKENS = new Set([
+  'image', 'images', 'img', 't2v', 'i2v', 'v2v', 'tts', 'asr', 'audio', 'video',
+  'embed', 'embedding', 'embeddings', 'rerank', 'moderation', 'flux', 'sdxl',
+  'dall', 'midjourney', 'imagen', 'seedream', 'ideogram', 'recraft', 'kling',
+  'sora', 'veo', 'comfyui', 'wanx',
+]);
+const MEDIA_PATTERNS = [/nano[-_. ]?banana/, /stable[-_. ]?(diffusion|image)/];
+export function isMediaModel(model) {
+  const id = String(model).trim().toLowerCase().split('/').pop();
+  if (MEDIA_PATTERNS.some((pattern) => pattern.test(id))) return true;
+  return id.split(/[^a-z0-9]+/).filter(Boolean).some((token) => MEDIA_TOKENS.has(token));
+}

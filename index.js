@@ -1,7 +1,7 @@
-import { ROLES, flag, object, text, validateModelPool } from './core/profiles.mjs';
+import { ROLES, flag, object, text, unit, validateModelPool } from './core/profiles.mjs';
 import { routeTask } from './core/router.mjs';
 import { day, resolveDimensions, validateObservation } from './core/evidence.mjs';
-import { modelTier, tierEconomics } from './core/model-tiers.mjs';
+import { TIERS, TIER_ECONOMICS, modelTier, tierEconomics, isMediaModel } from './core/model-tiers.mjs';
 import { classifyPrompt } from './core/task-roles.mjs';
 import { AUTO_PROVIDER, AUTO_MODEL, REPLAY_TAG, readAutoReplay, routeView } from './core/replay.mjs';
 
@@ -20,14 +20,47 @@ const MODE_WEIGHTS = {
   quality: { costWeight: 0, latencyWeight: 0 },
 };
 const routeKey = ({ provider, model }) => JSON.stringify([provider, model]);
-function defaultRoute(provider, model) {
+function readTierOverrides(config) {
+  const input = config.modelTiers;
+  if (input === undefined) return new Map();
+  object(input, 'Auto modelTiers');
+  const map = new Map();
+  for (const [model, value] of Object.entries(input)) {
+    const key = String(model).trim().toLowerCase();
+    if (!key) throw new Error('Auto modelTiers keys must be non-empty model ids');
+    const entry = { tier: undefined, economics: {} };
+    if (typeof value === 'string') {
+      if (!TIERS.includes(value)) throw new Error(`Invalid Auto tier for "${model}"`);
+      entry.tier = value;
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const field of Object.keys(value)) if (!['tier', 'relativeCost', 'latency'].includes(field)) throw new Error(`Unknown field "${field}" in Auto modelTiers["${model}"]`);
+      if (value.tier !== undefined) {
+        if (!TIERS.includes(value.tier)) throw new Error(`Invalid Auto tier for "${model}"`);
+        entry.tier = value.tier;
+      }
+      for (const field of ['relativeCost', 'latency']) if (value[field] !== undefined) entry.economics[field] = unit(value[field], `Auto modelTiers["${model}"].${field}`);
+    } else throw new Error(`Invalid Auto modelTiers entry for "${model}"`);
+    map.set(key, entry);
+  }
+  return map;
+}
+
+function defaultRoute(provider, model, overrides = new Map()) {
   // Name patterns only estimate a tier and a starter role. Every discovered
   // model keeps a general score, so an unfamiliar ID is never treated as unfit.
-  const roles = Object.fromEntries(modelTier(model).roles.map((role, index) => [role, index === 0 ? .8 : 1]));
+  const base = modelTier(model);
+  const override = overrides.get(String(model).trim().toLowerCase());
+  const tier = override?.tier ?? base.tier;
+  const roles = Object.fromEntries(base.roles.map((role, index) => [role, index === 0 ? .8 : 1]));
   // The catalog does not certify tool support. Like a manual selection, the
   // discovered route receives the tools the host already chose for the session.
-  return { provider, model, roles, tools: true, economics: tierEconomics(model),
-    evidence: { source: 'name-pattern', confidence: 'inferred' } };
+  return { provider, model, roles, tools: true, economics: { ...TIER_ECONOMICS[tier], ...(override?.economics || {}) },
+    evidence: { source: override ? 'user-configured' : 'name-pattern', confidence: override ? 'observed' : 'inferred' } };
+}
+function economicsFor(model, overrides = new Map()) {
+  const override = overrides.get(String(model).trim().toLowerCase());
+  const tier = override?.tier ?? modelTier(model).tier;
+  return { ...TIER_ECONOMICS[tier], ...(override?.economics || {}) };
 }
 function roleScores(input) {
   if (Array.isArray(input)) {
@@ -81,9 +114,11 @@ function considerMessage(state, message) {
   else state.pinned ??= routeIdentity(saved);
 }
 
-export function createAutoAdapter(llm, config = {}, { getSession, getDefaultModel, today = () => new Date().toISOString().slice(0, 10) } = {}) {
+export function createAutoAdapter(llm, config = {}, { getSession, getDefaultModel, getAllowedRoutes, today = () => new Date().toISOString().slice(0, 10) } = {}) {
   const mode = config.mode ?? 'balanced';
   if (!['economy', 'balanced', 'quality'].includes(mode)) throw new Error('Invalid Auto mode');
+  const includeMediaModels = flag(config.includeMediaModels, false, 'includeMediaModels');
+  const modelTierOverrides = readTierOverrides(config);
   const scope = object(config.scope ?? {}, 'Auto scope');
   const allowProviders = new Set(Array.isArray(scope.providers) ? scope.providers : []);
   const denyProviders = new Set(Array.isArray(scope.excludeProviders) ? scope.excludeProviders : []);
@@ -100,7 +135,7 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
   // Preferences refine discovered routes, so a missing economics entry keeps
   // the name-pattern tier estimate instead of silently ranking as flagship.
   const preferenceRoutes = (config.preferences ?? []).map((route) =>
-    route && typeof route === 'object' && route.economics === undefined ? { ...route, economics: tierEconomics(route.model) } : route);
+    route && typeof route === 'object' && route.economics === undefined ? { ...route, economics: economicsFor(route.model, modelTierOverrides) } : route);
   const preferences = new Map(readPool({ routes: preferenceRoutes }).filter(inScope).map((route) => [routeKey(route), route]));
   const catalogs = new Map();
   function readCatalog(provider) {
@@ -135,8 +170,9 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
     const providers = pinned ? (mounted.has(pinned.provider) ? [pinned.provider] : []) : [...mounted];
     const groups = await Promise.all(providers.map(async (provider) => {
       const ids = await readCatalog(provider);
-      return ids.map((model) => preferences.get(routeKey({ provider, model })) ??
-        readPool({ routes: [defaultRoute(provider, model)] })[0]);
+      return ids.filter((model) => includeMediaModels || preferences.has(routeKey({ provider, model })) || !isMediaModel(model))
+        .map((model) => preferences.get(routeKey({ provider, model })) ??
+          readPool({ routes: [defaultRoute(provider, model, modelTierOverrides)] })[0]);
     }));
     return groups.flat().filter(inScope);
   }
@@ -222,6 +258,14 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
       if (getSession && !session) { yield failure('AUTO_SESSION_UNAVAILABLE', 'Auto needs a live DSH session; no provider was called.'); return; }
       const messages = options.messages ?? [];
       const state = stateFor(session, messages);
+      // DSH 0.2.2-rc.3+ exposes the live subagent allowed-route setting instead
+      // of recording subagent/model-selection-policy events. Sample it per call.
+      let liveAllowedRoutes;
+      try {
+        const routes = getAllowedRoutes?.();
+        if (Array.isArray(routes)) liveAllowedRoutes = new Set(routes.map(routeKey));
+      } catch {}
+      const childRoutes = liveAllowedRoutes ?? state.childRoutes;
       let pinned = state.pinned ?? state.livePin;
       if (!pinned && session?.header?.origin === 'subagent') {
         const parent = getSession?.(session.header.parentSession);
@@ -269,12 +313,12 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
         const originalCalls = [];
         const nativeStream = llm.stream(downstream);
         const delegationEnabled = config.delegation?.enabled !== false && options.purpose === undefined &&
-          session?.header?.origin !== 'subagent' && state.childRoutes?.size;
+          session?.header?.origin !== 'subagent' && childRoutes?.size;
         const routedStream = delegationEnabled ? routeNativeDelegations(nativeStream, {
           tools: options.tools ?? [], signal: options.signal,
           names: config.delegation?.toolNames ?? ['subagent'],
           onRewrite: (original) => originalCalls.push({ id: original.id, name: original.name, arguments: original.arguments }),
-          selectRoute: ({ role, needsTools, longHorizon, signal }) => adapter.selectRouteForTask({ role, needsTools, longHorizon, signal, allowedRoutes: state.childRoutes }),
+          selectRoute: ({ role, needsTools, longHorizon, signal }) => adapter.selectRouteForTask({ role, needsTools, longHorizon, signal, allowedRoutes: childRoutes }),
         }) : nativeStream;
         let emitted = false;
         let retry = false;
@@ -317,6 +361,7 @@ export function apply(ctx, config) {
   const adapter = createAutoAdapter(ctx.llm, config, {
     getSession: (id) => ctx.sessions.get(id),
     getDefaultModel,
+    getAllowedRoutes: () => ctx.get('subagentModelSelection')?.allowedRoutes(),
   });
-  ctx.llm.registerAdapter([AUTO_PROVIDER], adapter);
+  ctx.effect(() => ctx.llm.registerAdapter([AUTO_PROVIDER], adapter));
 }

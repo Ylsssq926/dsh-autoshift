@@ -3,7 +3,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/Ylsssq926/dsh-autoshift/actions/workflows/ci.yml/badge.svg)](https://github.com/Ylsssq926/dsh-autoshift/actions/workflows/ci.yml)
 [![Node ≥ 22](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)](package.json)
-[![DSH 0.2.2-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.1-6d5ce7.svg)](https://github.com/Ylsssq926/dsh-autoshift)
+[![DSH 0.3.0-rc.2](https://img.shields.io/badge/DSH-0.3.0--rc.2-6d5ce7.svg)](https://github.com/Ylsssq926/dsh-autoshift)
 [![i18n: 8 languages](https://img.shields.io/badge/i18n-8%20languages-2db7a3.svg)](README.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-6d5ce7.svg)](CONTRIBUTING.md)
 
@@ -84,7 +84,7 @@ Relay pools are full of unfamiliar IDs. Auto tiers them by name and dispatches:
 - **Flagship**: `pro / opus / ultra / max`, plus reasoning models like `r1 / o3 / reasoner / thinking`;
 - **Engineering lean**: `coder / code / dev`, deepseek / claude family; **creative lean**: gemini family.
 
-A cheap variant of a flagship family (`pro-flash`) still counts as economy. Forwarding always uses the exact catalog ID. To fine-tune cost or roles, override with `economics` in `preferences` / `routes`.
+A cheap variant of a flagship family (`pro-flash`) still counts as economy. Forwarding always uses the exact catalog ID. When a new name is not recognized, set its tier or cost/latency by exact model id in `modelTiers`; `economics` in `preferences` / `routes` also overrides it.
 
 ## Pinned for the session, no drift on restart
 
@@ -96,7 +96,7 @@ A small line at the end of each turn: `Auto · model · tier · role`, plus `fal
 
 ## Subagent division (optional)
 
-When DSH's native subagent tool enables model selection and the session has a child policy, Auto does one local role match plus a short handoff for subtasks **without an explicit model**. Explicitly chosen subagent models always win; starting, cancelling, permissions and recycling stay native to DSH.
+When DSH's native subagent tool enables model selection (read live through `subagentModelSelection.allowedRoutes()`, compatible with newer DSH releases that no longer record per-session policy events), Auto does one local role match plus a short handoff for subtasks **without an explicit model**. Explicitly chosen subagent models always win; starting, cancelling, permissions and recycling stay native to DSH.
 
 ## Permissions & data
 
@@ -124,6 +124,17 @@ scope:
   excludeModels: [some-model]
 ```
 
+### Tiers and media models
+
+```yaml
+modelTiers:
+  gpt-6-astra: quality        # or economy / standard
+  some-relay-model: { relativeCost: 0.8, latency: 0.9 }
+includeMediaModels: false      # true puts image/video models back in auto-discovery
+```
+
+`modelTiers` overrides the name-pattern heuristic by exact model id; unlisted models keep the heuristic. `includeMediaModels` defaults to `false`; explicit `routes`/`preferences` can still opt a media model in individually.
+
 ### Advanced profiles
 
 A full `routes` list overrides auto-discovery for fixed team flows or long-term tuning: `roles`, `tools`, `behavior`, `dimensions`, `economics`, `contextWindow`, `maxOutputTokens`, `routeRevision`. Use real DSH provider/model IDs; no API keys in config.
@@ -136,7 +147,7 @@ A full `routes` list overrides auto-discovery for fixed team flows or long-term 
 
 ## Compatibility
 
-DSH `0.2.2-rc.1` · Node.js 22+.
+DSH `0.3.0-rc.2` · Node.js 22+.
 
 ## Architecture
 

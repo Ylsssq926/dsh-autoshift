@@ -4,12 +4,29 @@ import { createAutoAdapter } from './index.js';
 const collect = async (stream) => { const out = []; for await (const chunk of stream) out.push(chunk); return out; };
 const user = [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }];
 
-test('default catalog keeps unknown and image-only models eligible', async () => {
+test('default catalog keeps unknown models but excludes media-generation models', async () => {
   const calls = [];
   const llm = { listProviders: () => [{ id: 'p' }], listModels: async () => [{ id: 'image-only', inputModalities: ['image'] }, { id: 'unknown' }], async *stream({ model }) { calls.push(model); yield { type: 'finish', reason: { kind: 'stop' } }; } };
   await collect(createAutoAdapter(llm).stream({ messages: user }));
   assert.equal(calls.length, 1);
-  assert.ok(['image-only', 'unknown'].includes(calls[0]));
+  assert.equal(calls[0], 'unknown');
+  const calls2 = [];
+  const llm2 = { ...llm, async *stream({ model }) { calls2.push(model); yield { type: 'finish', reason: { kind: 'stop' } }; } };
+  await collect(createAutoAdapter(llm2, { includeMediaModels: true }).stream({ messages: user }));
+  assert.equal(calls2.length, 1);
+  assert.ok(['image-only', 'unknown'].includes(calls2[0]));
+});
+
+test('configured modelTiers override name-pattern tiers', async () => {
+  const calls = [];
+  const llm = { listProviders: () => [{ id: 'p' }], listModels: async () => [{ id: 'gpt-6-astra' }, { id: 'mini-cheap' }], async *stream({ model }) { calls.push(model); yield { type: 'finish', reason: { kind: 'stop' } }; } };
+  await collect(createAutoAdapter(llm, { mode: 'balanced' }).stream({ messages: user }));
+  assert.equal(calls[0], 'mini-cheap');
+  calls.length = 0;
+  await collect(createAutoAdapter(llm, { mode: 'balanced', modelTiers: { 'gpt-6-astra': 'economy' } }).stream({ messages: user }));
+  assert.equal(calls[0], 'gpt-6-astra');
+  assert.throws(() => createAutoAdapter(llm, { modelTiers: { x: 'gold' } }), /Invalid Auto tier/);
+  assert.throws(() => createAutoAdapter(llm, { modelTiers: { x: { relativeCost: 2 } } }), /Invalid/);
 });
 
 test('scope can allow providers and models or exclude them', async () => {

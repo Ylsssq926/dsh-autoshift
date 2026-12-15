@@ -7,3 +7,5 @@
         fallback:
           maxAttempts: 0
         routes: []
+        modelTiers: {}
+        includeMediaModels: false

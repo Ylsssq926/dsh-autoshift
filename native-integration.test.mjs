@@ -46,6 +46,27 @@ test('Auto integrates native child choice without starting or adding model calls
   assert.deepEqual(calls[1].messages[0].source.replayState, { response: 'native-parent' });
 });
 
+test('live subagent allowedRoutes enable delegation without policy events', async () => {
+  const calls = [];
+  const events = [];
+  const session = { header: {}, get seq() { return events.length; }, snapshotEvents: (from, to) => events.slice(from, to) };
+  const llm = { listProviders: () => [{ id: 'p' }], async *stream(options) {
+    calls.push(options);
+    if (calls.length === 1) {
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' };
+      yield { type: 'tool-call-delta', index: 0, id: 'call-1', name: 'subagent', argumentsDelta: original };
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'call-1', name: 'subagent', arguments: original } };
+      yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    } else yield { type: 'finish', reason: { kind: 'stop' } };
+  } };
+  const adapter = createAutoAdapter(llm, { routes }, { getSession: () => session,
+    getAllowedRoutes: () => [{ provider: 'p', model: 'parent' }, { provider: 'p', model: 'child' }] });
+  const out = await collect(adapter.stream({ sessionId: 's', tools, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] }));
+  const block = out.find((chunk) => chunk.type === 'block-end').block;
+  assert.equal(JSON.parse(block.arguments).model, 'child');
+  assert.equal(calls.length, 1);
+});
+
 test('no DSH child route policy means native inheritance, not a forced cross-model call', async () => {
   const { adapter, calls } = setup(false);
   const out = await collect(adapter.stream({ sessionId: 's', tools, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] }));

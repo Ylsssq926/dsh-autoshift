@@ -1,6 +1,6 @@
 {
   "name": "dsh-autoshift",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "Apache-2.0",
   "type": "module",
   "description": "Model Autoshift for DeepSeek Harness: one Auto gear for your whole model pool — task-aware routing, session-stable, zero extra model calls.",

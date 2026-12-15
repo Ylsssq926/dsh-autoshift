@@ -10,7 +10,7 @@ import { routeNativeDelegations, restoreOriginalCalls } from './core/native-dele
 export { AUTO_PROVIDER, AUTO_MODEL, readAutoReplay, routeView };
 const roleKey = (key) => key === 'engineering' ? 'implementer' : key;
 const MODEL = {
-  provider: AUTO_PROVIDER, id: AUTO_MODEL, name: 'Auto', inputModalities: ['text'],
+  provider: AUTO_PROVIDER, id: AUTO_MODEL, name: 'Auto', inputModalities: ['text', 'image'],
   description: 'One Auto gear for your whole model pool — the right model per task, zero extra calls.',
 };
 
@@ -81,13 +81,16 @@ function readPool(config) {
     const roles = route.roles ?? defaultRoute(route.provider, route.model).roles;
     return { ...route, id: route.id ?? routeKey(route), roles: roleScores(roles) };
   })).map((profile, index) => {
-    const { tools, maxOutputTokens, contextWindow, routeRevision } = routes[index];
+    const { tools, maxOutputTokens, contextWindow, routeRevision, inputModalities, vision } = routes[index];
     for (const [key, value] of Object.entries({ maxOutputTokens, contextWindow })) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new Error(`Invalid ${key}`);
     }
+    if (inputModalities !== undefined && (!Array.isArray(inputModalities) || inputModalities.some((item) => typeof item !== 'string'))) throw new Error('Invalid inputModalities');
+    if (vision !== undefined && typeof vision !== 'boolean') throw new Error('Invalid vision');
     if (contextWindow !== undefined && maxOutputTokens >= contextWindow) throw new Error('Output cap must be below the context window');
     if (routeRevision !== undefined) text(routeRevision, 'routeRevision');
-    return { ...profile, tools: flag(tools, true, 'tools'), maxOutputTokens, contextWindow, routeRevision };
+    return { ...profile, tools: flag(tools, true, 'tools'), maxOutputTokens, contextWindow, routeRevision,
+      ...(inputModalities === undefined ? {} : { inputModalities: [...inputModalities] }), ...(vision === undefined ? {} : { vision }) };
   });
 }
 
@@ -138,6 +141,17 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
     route && typeof route === 'object' && route.economics === undefined ? { ...route, economics: economicsFor(route.model, modelTierOverrides) } : route);
   const preferences = new Map(readPool({ routes: preferenceRoutes }).filter(inScope).map((route) => [routeKey(route), route]));
   const catalogs = new Map();
+  const catalogMetadata = new Map();
+  function modelSupportsVision(provider, model) {
+    const metadata = catalogMetadata.get(provider)?.get(String(model).trim().toLowerCase());
+    if (!Array.isArray(metadata?.inputModalities)) return true;
+    return metadata.inputModalities.includes('image');
+  }
+  function routeSupportsVision(route) {
+    if (typeof route.vision === 'boolean') return route.vision;
+    if (Array.isArray(route.inputModalities)) return route.inputModalities.includes('image');
+    return modelSupportsVision(route.provider, route.model);
+  }
   function readCatalog(provider) {
     const previous = catalogs.get(provider);
     if (previous && (previous.pending || previous.expiresAt > Date.now())) return previous.result;
@@ -150,7 +164,10 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
       for (const model of models) {
         if (typeof model?.id === 'string' && model.id.trim() && model.id.trim().toLowerCase() !== AUTO_MODEL) {
           const key = model.id.trim().toLowerCase();
-          if (!unique.has(key)) unique.set(key, model.id);
+          if (!unique.has(key)) unique.set(key, {
+            id: model.id,
+            ...(Array.isArray(model.inputModalities) ? { inputModalities: model.inputModalities.filter((item) => typeof item === 'string') } : {}),
+          });
         }
       }
       return [...unique.values()];
@@ -159,20 +176,22 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
       clearTimeout(timer);
       entry.pending = false;
       entry.expiresAt = Date.now() + (models.length ? 30_000 : 3_000);
+      if (models.length) catalogMetadata.set(provider, new Map(models.map((model) => [model.id.trim().toLowerCase(), model])));
       return models;
     });
     catalogs.set(provider, entry);
     return entry.result;
   }
-  async function getPool(mounted, pinned, allMounted = mounted) {
-    if (explicitPool) return configuredPool;
+  async function getPool(mounted, pinned, allMounted = mounted, requiresVision = false) {
+    if (explicitPool) return requiresVision ? configuredPool.filter(routeSupportsVision) : configuredPool;
     for (const provider of catalogs.keys()) if (!allMounted.has(provider)) catalogs.delete(provider);
     const providers = pinned ? (mounted.has(pinned.provider) ? [pinned.provider] : []) : [...mounted];
     const groups = await Promise.all(providers.map(async (provider) => {
-      const ids = await readCatalog(provider);
-      return ids.filter((model) => includeMediaModels || preferences.has(routeKey({ provider, model })) || !isMediaModel(model))
-        .map((model) => preferences.get(routeKey({ provider, model })) ??
-          readPool({ routes: [defaultRoute(provider, model, modelTierOverrides)] })[0]);
+      const models = await readCatalog(provider);
+      return models.map((model) => preferences.get(routeKey({ provider, model: model.id })) ??
+          readPool({ routes: [defaultRoute(provider, model.id, modelTierOverrides)] })[0])
+        .filter((route) => (includeMediaModels || preferences.has(routeKey(route)) || !isMediaModel(route.model)) &&
+          (!requiresVision || routeSupportsVision(route)));
     }));
     return groups.flat().filter(inScope);
   }
@@ -257,6 +276,8 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
       const session = options.sessionId && getSession?.(options.sessionId);
       if (getSession && !session) { yield failure('AUTO_SESSION_UNAVAILABLE', 'Auto needs a live DSH session; no provider was called.'); return; }
       const messages = options.messages ?? [];
+      const requiresVision = messages.some((message) => Array.isArray(message?.content) &&
+        message.content.some((block) => block?.type === 'image' || block?.type === 'image_url'));
       const state = stateFor(session, messages);
       // DSH 0.2.2-rc.3+ exposes the live subagent allowed-route setting instead
       // of recording subagent/model-selection-policy events. Sample it per call.
@@ -281,11 +302,14 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
         yield failure('AUTO_AUXILIARY_UNPINNED', 'No Auto route is bound yet for this auxiliary request.'); return;
       }
       const mounted = new Set(llm.listProviders().map(({ id }) => id).filter((id) => id !== AUTO_PROVIDER));
-      const pool = explicitPool ? configuredPool : await getPool(mounted, pinned);
+      const pool = explicitPool ? (requiresVision ? configuredPool.filter(routeSupportsVision) : configuredPool) : await getPool(mounted, pinned, mounted, requiresVision);
       if (options.signal?.aborted) { yield failure('ABORTED', 'Auto request cancelled.', 'aborted'); return; }
       const stillMounted = new Set(llm.listProviders().map(({ id }) => id));
       for (const id of mounted) if (!stillMounted.has(id)) mounted.delete(id);
-      if (!pool.length && !pinned) { yield failure('AUTO_NO_MODEL', 'No text model is available. Add a model in DSH settings, then try again.'); return; }
+      if (pinned && requiresVision && !routeSupportsVision({ provider: pinned.provider, model: pinned.model })) {
+        yield failure('AUTO_VISION_UNAVAILABLE', 'The model bound to this conversation does not accept images. Select a vision-capable model for this conversation, or start a new one.'); return;
+      }
+      if (!pool.length && !pinned) { yield failure('AUTO_NO_MODEL', requiresVision ? 'No vision-capable model is available in the Auto pool. Add one in DSH settings, or select a vision-capable model manually.' : 'No text model is available. Add a model in DSH settings, then try again.'); return; }
       if (pinned && !pool.length) { yield failure('AUTO_PIN_UNAVAILABLE', 'The model bound to this conversation is no longer mounted. Select a specific model for this conversation, or start a new one.'); return; }
       const needsTools = Boolean(options.tools?.length || messages.some((message) => message.role === 'tool' || (Array.isArray(message.content) && message.content.some((block) => block.type === 'tool-call'))));
       const attempted = new Set();
@@ -293,7 +317,7 @@ export function createAutoAdapter(llm, config = {}, { getSession, getDefaultMode
       while (true) {
         let selected;
         if (pinned) {
-          selected = pool.find((route) => route.enabled && sameRoute(pinned, route) && mounted.has(route.provider) && !attempted.has(routeKey(route)) && (!needsTools || route.tools));
+          selected = pool.find((route) => route.enabled && sameRoute(pinned, route) && mounted.has(route.provider) && !attempted.has(routeKey(route)) && (!needsTools || route.tools) && (!requiresVision || routeSupportsVision(route)));
         } else {
           const { role, longHorizon } = classify(messages);
           selected = selectRoute({ role, needsTools, longHorizon, mounted, pool, exclude: attempted });

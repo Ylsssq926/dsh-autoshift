@@ -90,6 +90,8 @@ A cheap variant of a flagship family (`pro-flash`) still counts as economy. Forw
 
 The first successful route binds the whole session. After context compaction or a desktop restart the binding is recovered from session events, never re-picked; context is never mixed across models, and the stable prefix is friendly to provider caching. If the pinned model is unmounted, Auto tells you the next step instead of silently switching models mid-conversation.
 
+Image-bearing requests (uploaded images or tool-produced images) consult each catalog model's `inputModalities`: only models that declare `image` input are selected, while unknown metadata is not excluded; if the session's pinned model does not accept image input, Auto reports that clearly and asks you to switch to a vision-capable model or start a new session instead of sending a doomed request.
+
 ## Route receipt
 
 A small line at the end of each turn: `Auto · model · tier · role`, plus `fallback×N` when a backup was taken. It reads route metadata already in the session — zero extra requests; non-Auto turns show nothing.

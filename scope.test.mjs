@@ -17,6 +17,26 @@ test('default catalog keeps unknown models but excludes media-generation models'
   assert.ok(['image-only', 'unknown'].includes(calls2[0]));
 });
 
+test('image requests route to vision-capable catalog models', async () => {
+  const calls = [];
+  const llm = { listProviders: () => [{ id: 'p' }], listModels: async () => [
+    { id: 'text-only', inputModalities: ['text'] },
+    { id: 'vision', inputModalities: ['text', 'image'] },
+  ], async *stream({ model }) { calls.push(model); yield { type: 'finish', reason: { kind: 'stop' } }; } };
+  const imageMessages = [{ role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'a', mediaType: 'image/png', bytes: 1, width: 1, height: 1 } }, { type: 'text', text: 'describe' }] }];
+  await collect(createAutoAdapter(llm).stream({ messages: imageMessages }));
+  assert.deepEqual(calls, ['vision']);
+});
+
+test('image requests fail clearly when no vision model is available', async () => {
+  const calls = [];
+  const llm = { listProviders: () => [{ id: 'p' }], listModels: async () => [{ id: 'text-only', inputModalities: ['text'] }], async *stream() { calls.push('called'); yield { type: 'finish', reason: { kind: 'stop' } }; } };
+  const out = await collect(createAutoAdapter(llm).stream({ messages: [{ role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'a', mediaType: 'image/png', bytes: 1, width: 1, height: 1 } }] }] }));
+  assert.deepEqual(calls, []);
+  assert.equal(out.at(-1).reason.kind, 'error');
+  assert.match(out.at(-1).reason.failure.message, /vision-capable model/i);
+});
+
 test('configured modelTiers override name-pattern tiers', async () => {
   const calls = [];
   const llm = { listProviders: () => [{ id: 'p' }], listModels: async () => [{ id: 'gpt-6-astra' }, { id: 'mini-cheap' }], async *stream({ model }) { calls.push(model); yield { type: 'finish', reason: { kind: 'stop' } }; } };

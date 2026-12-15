@@ -91,7 +91,7 @@ function receiptLabel(receipt, locale = 'en') {
 }
 
 window.__ModuleLoader__.load({
-  id: 'model-aware-auto',
+  id: 'dsh-autoshift',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

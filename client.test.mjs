@@ -59,7 +59,7 @@ function makeReact() {
 
 test('client registers the turnTail receipt and filters by turn seq', () => {
   const { module } = loadClient();
-  assert.equal(module.id, 'model-aware-auto');
+  assert.equal(module.id, 'dsh-autoshift');
   const { React, render } = makeReact();
   const registered = [];
   const entries = [
